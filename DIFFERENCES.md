@@ -16,6 +16,9 @@ are adapted to the fork (images from `ghcr.io/omarkohl`).
 Issue links in [CHANGELOG.md](CHANGELOG.md) point to issues of the fork (`omarkohl/meerkat-crm`),
 not of upstream.
 
+The plan is to archive the fork. [`migrate-to-upstream/`](migrate-to-upstream/README.md) moves an
+instance to upstream. Upstream has no such tool.
+
 ## Summary
 
 The fork keeps upstream's product and its wire format. It adds features, a hexagonal backend

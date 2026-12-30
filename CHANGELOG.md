@@ -13,6 +13,8 @@ of this fork (see [fork.md](docs/development/fork.md)).
 
 ### Added
 
+- **Move to upstream Meerkat**: the fork is to be archived. The new folder `migrate-to-upstream`
+  converts your data and explains how. It is still being tested.
 - **Export a single contact as a vCard**: a button in the contact header downloads one .vcf file
   named after the contact, also for names with accents or other scripts.
 - **Turn the birthday reminder on or off for an existing contact**: a switch next to the birthday.

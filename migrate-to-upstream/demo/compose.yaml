@@ -1,0 +1,39 @@
+# One file for both instances; ./ctl sets the variables.
+services:
+  meerkat:
+    image: ${IMAGE}
+    restart: unless-stopped
+    env_file: ./${SIDE}/app.env
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+    volumes:
+      - ./${SIDE}/data:/app/data
+      - ./${SIDE}/photos:/app/static/photos
+    ports:
+      - "127.0.0.1:${APP_PORT}:8080"
+  radicale:
+    image: tomsquest/docker-radicale:3.8.3.0
+    restart: unless-stopped
+    environment:
+      - UID=${PUID}
+      - GID=${PGID}
+    volumes:
+      - ${CODE}/config/radicale.conf:/config/config:ro
+      - ${CODE}/config/users:/config/users:ro
+      - ./${SIDE}/radicale:/data
+    ports:
+      - "127.0.0.1:${DAV_PORT}:5232"
+  mailpit:
+    image: axllent/mailpit:v1.33.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAIL_PORT}:8025"
+  sink:
+    image: python:3-alpine
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    command: python3 /sink.py
+    volumes:
+      - ${CODE}/config/sink.py:/sink.py:ro
+      - ./${SIDE}/sink:/log

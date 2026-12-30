@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Two local instances with demo data. Run ./ctl without arguments for help.
+# Nothing here deletes data: folders that are replaced move to replaced/<time>/.
+set -euo pipefail
+export CODE; CODE=$(dirname "$(readlink -f "$0")")
+REPO=$(git -C "$CODE" rev-parse --show-toplevel)
+export MEERKAT_DEMO=${MEERKAT_DEMO:-$HOME/meerkat-demo}
+export FORK_PORT=${FORK_PORT:-7300} UPSTREAM_PORT=${UPSTREAM_PORT:-7301}
+export FORK_DAV_PORT=${FORK_DAV_PORT:-5232} UPSTREAM_DAV_PORT=${UPSTREAM_DAV_PORT:-5233}
+export FORK_MAIL_PORT=${FORK_MAIL_PORT:-8025} UPSTREAM_MAIL_PORT=${UPSTREAM_MAIL_PORT:-8026}
+export PYTHONDONTWRITEBYTECODE=1
+PROJECT=${PROJECT:-meerkat}
+UPSTREAM_COMMIT=${UPSTREAM_COMMIT:-5457b96e}
+FORK_IMAGE=ghcr.io/omarkohl/meerkat-crm:1.7.0-omk.5
+UPSTREAM_IMAGE=meerkat-upstream:$UPSTREAM_COMMIT
+PARTS="data photos radicale sink app.env"
+PY=$MEERKAT_DEMO/venv/bin/python
+mkdir -p "$MEERKAT_DEMO/snapshots"; cd "$MEERKAT_DEMO"
+
+dc() { local side=$1; shift
+  local image=$FORK_IMAGE app=$FORK_PORT dav=$FORK_DAV_PORT mail=$FORK_MAIL_PORT
+  [ "$side" = fork ] || { image=$UPSTREAM_IMAGE app=$UPSTREAM_PORT dav=$UPSTREAM_DAV_PORT mail=$UPSTREAM_MAIL_PORT; }
+  SIDE=$side IMAGE=$image APP_PORT=$app DAV_PORT=$dav MAIL_PORT=$mail PUID=$(id -u) PGID=$(id -g) \
+    docker compose -p "$PROJECT-$side" --project-directory "$MEERKAT_DEMO" -f "$CODE/compose.yaml" "$@"; }
+side() { case "${1:-}" in fork|upstream) ;; *) echo "side must be fork or upstream" >&2; exit 2 ;; esac; }
+wait_up() { local port=$FORK_PORT; [ "$1" = fork ] || port=$UPSTREAM_PORT
+  for _ in $(seq 60); do curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 && return; sleep 1; done
+  echo "$1 did not start; see ./ctl logs $1" >&2; return 1; }
+aside() { local side=$1 part dest; dest="replaced/$(date +%Y%m%d-%H%M%S-%N)-$side"; mkdir -p "$dest"
+  for part in $PARTS secrets.json converted converted.partial; do [ ! -e "$side/$part" ] || mv "$side/$part" "$dest/"; done
+  echo "old $side folders are in $MEERKAT_DEMO/$dest"; }
+build() { docker image inspect "$UPSTREAM_IMAGE" >/dev/null 2>&1 && return
+  git -C "$REPO" archive "$UPSTREAM_COMMIT" | docker build -t "$UPSTREAM_IMAGE" -; }
+python_env() { [ -x "$PY" ] && return; python3 -m venv venv; venv/bin/pip install -q pillow; }
+snapshot() { local side=$1 out="snapshots/$1-$2.tar.gz" parts
+  [ -e "$out" ] && { echo "$out exists" >&2; exit 1; }
+  dc "$side" down; parts=$PARTS; [ ! -e "$side/secrets.json" ] || parts="$parts secrets.json"
+  tar -C "$side" -czf "$out" $parts; dc "$side" up -d; wait_up "$side"; echo "saved $MEERKAT_DEMO/$out"; }
+new_env() { local f=fork/app.env; [ -e "$f" ] && return
+  (umask 077; cat > "$f" <<ENV
+JWT_SECRET_KEY=$(openssl rand -hex 32)
+ENCRYPTION_KEY=$(openssl rand -base64 32)
+FRONTEND_URL=*
+CARDDAV_ENABLED=true
+COOKIE_SECURE=false
+REMINDER_TIMEZONE=Europe/Berlin
+SMTP_HOST=mailpit
+SMTP_PORT=1025
+SMTP_FROM_EMAIL=meerkat@example.test
+API_RATE_LIMIT_BURST=1000000
+ENV
+  ); }
+
+case "${1:-}" in
+  seed)  # about 10 minutes
+    python_env; dc fork down; [ ! -e fork/data ] || { cp -p fork/app.env .app.env.keep; aside fork; }
+    mkdir -p fork/{data,photos,radicale,sink}; [ ! -e .app.env.keep ] || mv .app.env.keep fork/app.env
+    new_env; dc fork up -d; wait_up fork; "$PY" "$CODE/seed.py"
+    [ -e snapshots/fork-seeded.tar.gz ] || snapshot fork seeded ;;
+  up) side "${2:-}"; [ "$2" != upstream ] || build; dc "$2" up -d; wait_up "$2" ;;
+  down) side "${2:-}"; dc "$2" down ;;
+  logs) side "${2:-}"; dc "$2" logs --tail "${3:-100}" meerkat ;;
+  snapshot) side "${2:-}"; snapshot "$2" "${3:?name}" ;;
+  restore) side "${2:-}"; in="snapshots/$2-${3:?name}.tar.gz"
+    [ -f "$in" ] || { echo "no $in" >&2; exit 1; }
+    tar -tzf "$in" >/dev/null
+    dc "$2" down; aside "$2"; mkdir -p "$2"; tar -C "$2" -xzf "$in"; dc "$2" up -d; wait_up "$2"; echo "restored $in" ;;
+  list) ls -lh snapshots ;;
+  migrate)  # converts the current fork data into a new upstream instance
+    build; dc upstream down; dc fork stop; mkdir -p upstream; aside upstream
+    python3 "$CODE/../omk_to_upstream.py" --db fork/data/meerkat.db --photos fork/photos \
+      --upstream "$UPSTREAM_COMMIT" --out upstream/converted || { dc fork start; exit 1; }
+    mv upstream/converted/data upstream/converted/photos upstream/; rmdir upstream/converted
+    cp -a fork/radicale fork/sink upstream/; cp -p fork/app.env upstream/app.env
+    python3 "$CODE/../verify_db.py" fork upstream || { dc fork start; exit 1; }
+    dc fork start; wait_up fork; dc upstream up -d; wait_up upstream ;;
+  verify) python_env; "$PY" "$CODE/verify_api.py" ;;
+  sync) python_env; "$PY" "$CODE/sync_upstream.py" ;;
+  actions) python_env; "$PY" "$CODE/actions.py" ;;
+  totp) "$PY" -c 'import json,sys; sys.path.insert(0,sys.argv[1]); import seed; print(seed.totp(json.load(open("fork/secrets.json"))["ben_totp_secret"]))' "$CODE" ;;
+  *) cat <<USAGE
+./ctl seed                          generate the fork data (about 10 minutes)
+./ctl migrate                       convert the fork data into a new upstream instance
+./ctl verify                        compare both instances (run it right after migrate)
+./ctl sync                          CardDAV sync on upstream, show what changed
+./ctl actions                       use the migrated data on upstream (changes it)
+./ctl up|down fork|upstream         start or stop an instance
+./ctl logs fork|upstream [lines]    application log
+./ctl snapshot fork|upstream NAME   save data, photos, CardDAV server and settings
+./ctl restore fork|upstream NAME    load a snapshot (the old folders move to replaced/)
+./ctl list                          saved snapshots
+./ctl totp                          current two-factor code of the user ben
+Data folder: $MEERKAT_DEMO (set MEERKAT_DEMO to change it)
+USAGE
+  ;;
+esac

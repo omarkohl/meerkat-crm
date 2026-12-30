@@ -14,8 +14,12 @@
 >
 > This is a fork of [fbuchner/meerkat-crm](https://github.com/fbuchner/meerkat-crm) and deviates
 > from upstream. The Docker images under `ghcr.io/omarkohl` are built from this fork, not from
-> upstream. The aim is to merge all changes upstream. If that does not work out, the fork may
-> continue under a new name. For now it is only a fork with images in a different namespace.
+> upstream.
+>
+> **The plan is to archive this fork.** To move to upstream, follow the
+> [migration instructions](migrate-to-upstream/README.md). They are still being tested. They worked
+> in a first test with demo data and upstream `main` at `5457b96e`. Two-factor login is lost until
+> upstream adds it ([upstream issue #453](https://github.com/meerkatcrm/meerkat-crm/issues/453)).
 >
 > To try the fork, follow the [installation instructions](#installation) below. They are adapted to
 > the fork. See [`DIFFERENCES.md`](DIFFERENCES.md) for what changed and

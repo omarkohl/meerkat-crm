@@ -93,6 +93,11 @@ To move to the fork, export your data from upstream Meerkat (Settings, Data) and
 new fork instance. Upstream's down migrations can lose data, so the fork does not convert such a
 database.
 
+## Going to upstream
+
+The plan is to archive the fork. [`migrate-to-upstream/`](../../migrate-to-upstream/README.md)
+converts a fork instance for upstream.
+
 ## Release
 
 First rename `[Unreleased]` in `CHANGELOG.md` to the version and date, add the compare link, and

@@ -93,3 +93,6 @@ fly.test.toml
 # Local dev data
 .dev/
 .jip.local.toml
+
+# Python
+__pycache__/
